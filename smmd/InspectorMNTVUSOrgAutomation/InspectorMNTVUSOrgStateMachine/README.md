@@ -1,2 +1,0 @@
-# InspectorMNTVUSOrgStateMachine
-InspectorMNTVUSOrgStateMachine

@@ -1,9 +1,0 @@
-langchain
-langchain-core
-langchain-community
-langgraph
-langchain_aws
-duckduckgo-search
-matplotlib
-boto3
-ddgs

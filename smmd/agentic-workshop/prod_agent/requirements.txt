@@ -1,6 +1,0 @@
-requests
-boto3
-strands-agents 
-strands-agents-tools
-bedrock-agentcore
-uv

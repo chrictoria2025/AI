@@ -1,2 +1,0 @@
-# ArchiveGuardDutyFindings
-Archive GuardDuty Findings 

@@ -1,6 +1,0 @@
-# This is a list of people who will be default reviewers for PRs.
-# Pattern for this file is repo path followed by a space-separated list of users or teams who will review the code affected by this path.
-
-# Ref: https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
-
-* @mntv-secops/engineering-global-maintainers
