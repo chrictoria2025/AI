@@ -1,0 +1,182 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+
+Parameters:
+  ProjectName:
+    Type: String
+    Description: Project Name
+  CodeDeployRole:
+    Type: String
+    Description: IAM role to allow AWS CodeDeploy to manage deployment of state machine
+
+Globals:
+  Function:
+    AutoPublishAlias: live
+    DeploymentPreference:
+      Enabled: true
+      Type: AllAtOnce
+      Role: !Ref CodeDeployRole
+
+Resources:
+    GuardDutyFindingsManagerStateMachineRole:
+        Type: AWS::IAM::Role
+        Properties:
+          RoleName: GuardDutyFindingsManagerStateMachineRole
+          Description: IAM Role for GuardDutyFindingsManagerStateMachine
+          AssumeRolePolicyDocument:
+            Statement:
+            - Effect: Allow
+              Principal:
+                Service: [states.amazonaws.com]
+              Action: sts:AssumeRole
+          Path: /
+          ManagedPolicyArns:
+            - arn:aws:iam::aws:policy/service-role/AWSLambdaRole
+            - arn:aws:iam::aws:policy/CloudWatchLogsFullAccess
+    GuardDutyFindingsManagerStateMachine:
+      Type: AWS::Serverless::StateMachine
+      Properties:
+        Definition:
+          Comment: GuardDuty Findings Manager State Machine
+          StartAt: GuardDutyFindingReceived
+          States:
+            GuardDutyFindingReceived:
+              Type: Pass
+              Next: IsSampleFinding
+            IsSampleFinding:
+              Type: Choice
+              Choices:
+                - Variable: '$.detail.service.additionalInfo.sample'
+                  IsPresent: true
+                  Next: Sample
+                - Variable: '$.detail.service.additionalInfo.sample'
+                  IsPresent: false
+                  Next: NotASampleFinding
+              Default: NotASampleFinding
+            Sample:
+              Type: Pass
+              Next: ArchiveGuardDutyFinding
+            ArchiveGuardDutyFinding:
+              Type: Task
+              Resource: arn:aws:lambda:us-west-2:597570362051:function:GuardDutyArchiveFindings:live
+              End: true
+            NotASampleFinding:
+              Type: Pass
+              Next: EvaluateGuardDutyFindingType
+            EvaluateGuardDutyFindingType:
+              Type: Choice
+              Choices:
+                - Variable: '$.detail.type'
+                  StringMatches: '*EC2*'
+                  Next: EC2FindingType
+                - Variable: '$.detail.type'
+                  StringMatches: '*:IAMUser/*'
+                  # - Variable: '$.region'
+                  #   StringEquals: 'us-east-1' #Process IAM Findings from single region us-east-1 for IAM
+                  Next: IAMFindingType
+                - Variable: '$.detail.type'
+                  StringMatches: '*S3*'
+                  Next: S3FindingType
+                - Variable: '$.detail.type'
+                  StringMatches: '*Kubernetes*'
+                  Next: KubernetesFindingType
+              Default: Ignore
+            EC2FindingType:
+              Type: Pass
+              Next: CheckSeverity
+            IAMFindingType:
+              Type: Choice
+              Choices:
+                - Variable: '$.detail.type'
+                  StringMatches: 'UnauthorizedAccess:IAMUser/InstanceCredentialExfiltration.*'
+                  Next: CheckSeverity
+                - Variable: '$.detail.type'
+                  StringEquals: 'Exfiltration:IAMUser/AnomalousBehavior'
+                  Next: CheckSeverity
+                - Variable: '$.detail.type'
+                  StringEquals: 'Impact:IAMUser/AnomalousBehavior'
+                  Next: CheckSeverity
+                - And:
+                  - Variable: '$.detail.type'
+                    StringEquals: 'Policy:IAMUser/RootCredentialUsage'
+                  - Variable: '$.region'
+                    StringEquals: 'us-east-1'
+                  Next: CheckSeverity
+                - Variable: '$.detail.type'
+                  StringEquals: 'Stealth:IAMUser/CloudTrailLoggingDisabled'
+                  Next: CheckSeverity
+                - And:
+                  - Variable: '$.detail.type'
+                    StringEquals: 'UnauthorizedAccess:IAMUser/ConsoleLoginSuccess.B'
+                  - Variable: '$.region'
+                    StringEquals: 'us-east-1'
+                  Next: CheckSeverity
+              Default: Ignore
+            KubernetesFindingType:
+              Type: Pass
+              Next: CheckSeverity
+            CheckSeverity:
+              Type: Choice
+              Choices:
+                - Variable: '$.detail.severity'
+                  NumericGreaterThanEquals: 7.0
+                  Next: HighSeverity
+                - And:
+                  - Variable: '$.detail.severity'
+                    NumericGreaterThanEquals: 4.0
+                  - Variable: '$.detail.severity'
+                    NumericLessThanEquals: 6.9
+                  Next: MediumSeverity
+                - And:
+                  - Variable: '$.detail.severity'
+                    NumericGreaterThanEquals: 1.0
+                  - Variable: '$.detail.severity'
+                    NumericLessThanEquals: 3.9
+                  Next: LowSeverity
+            HighSeverity:
+              Type: Pass
+              Next: CheckFinding #LogJiraTicket
+            MediumSeverity:
+              Type: Pass
+              Next: CheckFinding #LogJiraTicket
+            CheckFinding:
+              Type: Choice
+              Choices:
+                - Variable: "$.detail.createdAt"
+                  StringEqualsPath: "$.detail.updatedAt"
+                  Next: NewThreat
+              Default: ExistingThreat
+            NewThreat:
+              Type: Pass
+              Next: LogJiraTicket
+            ExistingThreat:
+              Type: Pass
+              Next: Ignore
+            LowSeverity:
+              Type: Pass
+              Next: CheckFinding
+            S3FindingType:
+              Type: Pass
+              Next: CheckSeverity
+            Ignore:
+              Type: Pass
+              End: true
+            LogJiraTicket:
+              Type: Task
+              Resource: arn:aws:lambda:us-west-2:597570362051:function:GuardDutyCreateJira:live
+              End: true
+        Role:
+          Fn::GetAtt:
+          - GuardDutyFindingsManagerStateMachineRole
+          - Arn
+        Logging:
+            Destinations:
+              - CloudWatchLogsLogGroup:
+                  LogGroupArn: !GetAtt GuardDutyFindingsManagerStateMachineLogGroup.Arn
+            IncludeExecutionData: True
+            Level: ALL
+    GuardDutyFindingsManagerStateMachineLogGroup:
+      Type: AWS::Logs::LogGroup
+      Properties:
+        LogGroupName: GuardDutyFindingsManagerStateMachineLogGroup
+        RetentionInDays: 365

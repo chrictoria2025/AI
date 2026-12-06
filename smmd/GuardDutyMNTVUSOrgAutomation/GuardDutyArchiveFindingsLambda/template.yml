@@ -1,0 +1,47 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+
+Parameters:
+  ProjectName:
+    Type: String
+    Description: Project Name
+  CodeDeployRole:
+    Type: String
+    Description: IAM role to allow AWS CodeDeploy to manage deployment of AWS Lambda functions
+
+
+Globals:
+  Function:
+    AutoPublishAlias: live
+    DeploymentPreference:
+      Enabled: true
+      Type: AllAtOnce
+      Role: !Ref CodeDeployRole
+
+Resources:
+  GuardDutyArchiveFindings:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: GuardDutyArchiveFindings
+      Handler: main
+      Runtime: go1.x
+      MemorySize: 512
+      Timeout: 60
+      Role: !GetAtt GuardDutyArchiveFindingsExecutionRole.Arn
+  GuardDutyArchiveFindingsExecutionRole:
+    Description: Creating service role in IAM for AWS Lambda
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: GuardDutyArchiveFindingsExecutionRole
+      AssumeRolePolicyDocument:
+        Statement:
+        - Effect: Allow
+          Principal:
+            Service: [lambda.amazonaws.com]
+          Action: sts:AssumeRole
+      Path: /
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+        - arn:aws:iam::aws:policy/AWSStepFunctionsFullAccess
+        - arn:aws:iam::aws:policy/AmazonGuardDutyFullAccess
+        - arn:aws:iam::aws:policy/AmazonDynamoDBFullAccess

@@ -1,0 +1,51 @@
+version: 0.2
+
+env:
+  variables:
+    # go.mod requires go >= 1.25 (golang.org/x/crypto). The image runtime below only
+    # needs to be new enough to bootstrap; the Go toolchain resolves the rest through
+    # GOPROXY, the same path 'go mod download' already uses.
+    GOTOOLCHAIN: auto
+
+phases:
+
+  install:
+    runtime-versions:
+      golang: 1.21
+
+    commands:
+
+  pre_build:
+    commands:
+    - go version
+    - aws --version
+
+    # Fetch the exact dependencies pinned in go.mod / go.sum
+    - go mod download
+
+    # Fail the build if any module does not match its go.sum checksum
+    - go mod verify
+
+    # Fail the build if go.mod / go.sum are not tidy
+    - go mod tidy -diff
+
+    # Check for common Go application problems with 'go vet'
+    - go vet .
+
+    # Report the toolchain actually selected, after GOTOOLCHAIN resolution
+    - go version
+
+  build:
+    commands:
+
+    # Build our go application
+    - GOARCH=arm64 GOOS=linux CGO_ENABLED=0 go build -tags lambda.norpc -o bootstrap main.go
+
+    - aws cloudformation package --template template.yml --s3-bucket $S3_BUCKET --output-template template-export.yml
+
+  post_build:
+    commands:
+
+artifacts:
+  files:
+  - template-export.yml

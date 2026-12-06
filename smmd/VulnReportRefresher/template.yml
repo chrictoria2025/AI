@@ -1,0 +1,185 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+
+Parameters:
+  ProjectName:
+    Type: String
+    Description: ProjectName is used to associate new resources to projects
+  CodeDeployRole:
+    Type: String
+    Description: IAM role to allow AWS CodeDeploy to manage deployment of AWS Lambda functions
+
+Globals:
+  Function:
+    AutoPublishAlias: live
+    DeploymentPreference:
+      Enabled: true
+      Type: AllAtOnce
+      Role: !Ref CodeDeployRole
+    Environment:
+      Variables:
+        GOOGLE_APPLICATION_CREDENTIALS: ./gcloud/awssecopsiam-wif-creds.json
+        GOOGLE_CLOUD_PROJECT: awsorgaccountinfoupload
+
+
+Resources:
+  Lambda:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: go1.x
+    Properties:
+      FunctionName: !Sub '${ProjectName}'
+      Description:  VulnReportRefresher receives S3 notifications from vuln report storage s3 buckets and refreshes data in linked google sheets
+      Handler: bootstrap
+      Runtime: provided.al2023
+      Architectures:
+        - arm64
+      MemorySize: 1024
+      Timeout: 900
+      Role: !GetAtt LambdaExecutionRole.Arn
+  LambdaExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${ProjectName}ExecutionRole'
+      Description: Lambda execution role for VulnReportRefresher lambda function to receive adhoc report generation notification and refresh google sheet data
+      AssumeRolePolicyDocument:
+        Statement:
+        - Effect: Allow
+          Principal:
+            Service: [lambda.amazonaws.com]
+          Action: sts:AssumeRole
+      Path: /
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: SVMKUSAuditVulnReportRefresher
+          PolicyDocument: 
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: 
+                  - 's3:GetObject'
+                Resource: 
+                  - 'arn:aws:s3:::svmk-secops-inspector2-exports/*'
+                  - 'arn:aws:s3:::svmk-secops-inspector2-exports-ca-central-1/*'
+                  - 'arn:aws:s3:::svmk-secops-inspector2-exports-eu-west-1/*'
+                  - 'arn:aws:s3:::svmk-secops-eu-inspector2-exports-eu-west-1/*'
+                  - 'arn:aws:s3:::svmk-secops-crwd-spotlight-vuln-data-us-west-2/*'
+              - Effect: Allow
+                Action:
+                  - 'kms:Encrypt'
+                  - 'kms:Decrypt'
+                  - 'kms:GenerateDataKey'
+                Resource:
+                  - 'arn:aws:kms:us-west-2:597570362051:key/5b4411c5-56cd-45ca-8950-6e3f6ab035b8'
+                  - 'arn:aws:kms:ca-central-1:597570362051:key/mrk-5d3ba6f00e8c4b27bc26c13b6f5ce2bc'
+                  - 'arn:aws:kms:eu-west-1:597570362051:key/mrk-5d3ba6f00e8c4b27bc26c13b6f5ce2bc'
+                  - 'arn:aws:kms:eu-west-1:770287052800:key/8f252a67-a8e5-4e12-8e8f-cb1347aa8a85'
+              - Effect: Allow
+                Action: 'sts:AssumeRole'
+                Resource: 'arn:aws:iam::770287052800:role/SVMKAdhocInspectorReporting'
+              - Effect: Allow
+                Action: 
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                Resource:
+                  - 'arn:aws:dynamodb:us-west-2:597570362051:table/svmk-secops-cve-receiver-vuln-reporting'
+              - Effect: Allow
+                Action: 
+                  - sns:Publish
+                Resource:
+                  - '*'
+  DailyVulnReportRefresherStateMachineExecRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: 
+              Service: states.amazonaws.com
+            Action: 'sts:AssumeRole'
+      Policies:
+        - PolicyName: DynamoDBGetSNSPubLambdaInvokeAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:Scan
+                  - dynamodb:GetItem
+                Resource: 'arn:aws:dynamodb:us-west-2:597570362051:table/svmk-secops-cve-receiver-vuln-reporting'
+              - Effect: Allow
+                Action:
+                  - sns:Publish
+                Resource: 'arn:aws:sns:us-west-2:597570362051:mntv-secops-audit-cve-receiver-sns'
+              - Effect: Allow
+                Action:
+                  - lambda:InvokeFunction
+                Resource: 'arn:aws:lambda:us-west-2:597570362051:function:GetOpenCVEList:live'
+              - Effect: Allow
+                Action:
+                  - logs:*
+                Resource: '*'
+  DailyVulnReportRefresherStateMachineLogGroup:
+      Type: AWS::Logs::LogGroup
+      Properties:
+        LogGroupName: DailyVulnReportRefresherStateMachineLogGroup
+        RetentionInDays: 30
+  DailyVulnReportRefresherStateMachine:
+    Type: AWS::Serverless::StateMachine
+    Properties:
+      Definition:
+        StartAt: GetCVEIds
+        States:
+          GetCVEIds:
+            Type: Task
+            Resource: arn:aws:lambda:us-west-2:597570362051:function:GetOpenCVEList:live
+            ResultPath: $.CVEIds
+            Next: CheckCVEIds
+
+          CheckCVEIds:
+            Type: Choice
+            Choices:
+              - Variable: "$.CVEIds.Items"
+                IsPresent: true
+                Next: ProcessCVEIds
+            Default: NoCVEFound
+
+          NoCVEFound:
+            Type: Succeed
+
+          ProcessCVEIds:
+            Type: Map
+            ItemsPath: $.CVEIds.Items
+            MaxConcurrency: 1  # Processing CVEs one at a time
+            Iterator:
+              StartAt: PublishCVE
+              States:
+                PublishCVE:
+                  Type: Task
+                  Resource: arn:aws:states:::sns:publish
+                  Parameters:
+                    TopicArn: "arn:aws:sns:us-west-2:597570362051:mntv-secops-audit-cve-receiver-sns"
+                    Message: 
+                      "CVEID.$": "$.PK"
+                      "Sender": "vulnreportrefresher"
+                  Next: WaitBetweenCVE
+
+                WaitBetweenCVE:
+                  Type: Wait
+                  Seconds: 180 # 3 minutes wait
+                  End: true
+
+            End: true
+
+      Role: !GetAtt DailyVulnReportRefresherStateMachineExecRole.Arn
+      Logging:
+        Destinations:
+          - CloudWatchLogsLogGroup:
+              LogGroupArn: !GetAtt DailyVulnReportRefresherStateMachineLogGroup.Arn
+        IncludeExecutionData: True
+        Level: ERROR
+
+

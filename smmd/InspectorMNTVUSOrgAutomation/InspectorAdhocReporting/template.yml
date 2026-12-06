@@ -1,0 +1,101 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+
+Parameters:
+  ProjectName:
+    Type: String
+    Description: ProjectName is used to associate new resources to projects
+  CodeDeployRole:
+    Type: String
+    Description: IAM role to allow AWS CodeDeploy to manage deployment of AWS Lambda functions
+
+Globals:
+  Function:
+    AutoPublishAlias: live
+    DeploymentPreference:
+      Enabled: true
+      Type: AllAtOnce
+      Role: !Ref CodeDeployRole
+    Environment:
+      Variables:
+        GOOGLE_APPLICATION_CREDENTIALS: ./gcloud/awssecopsiam-wif-creds.json
+        GOOGLE_CLOUD_PROJECT: awsorgaccountinfoupload
+
+
+Resources:
+  Lambda:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: go1.x
+    Properties:
+      FunctionName: !Sub '${ProjectName}'
+      Description:  InspectorAdhocReporting receives adhoc CVE IDs from threat intel to aws sns and starts adhoc report generation process
+      Handler: bootstrap
+      Runtime: provided.al2023
+      Architectures:
+        - arm64
+      MemorySize: 512
+      Timeout: 900
+      Role: !GetAtt LambdaExecutionRole.Arn
+      Events:
+        CVEReceiverSNS:
+          Type: SNS
+          Properties:
+            Topic: arn:aws:sns:us-west-2:597570362051:mntv-secops-audit-cve-receiver-sns
+  LambdaExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${ProjectName}ExecutionRole'
+      Description: Lambda execution role for InspectorAdhocReporting lambda function to start adhoc report generation process upon receiving a CVE ID from threat intel
+      AssumeRolePolicyDocument:
+        Statement:
+        - Effect: Allow
+          Principal:
+            Service: [lambda.amazonaws.com]
+          Action: sts:AssumeRole
+      Path: /
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+        - arn:aws:iam::aws:policy/AWSSecurityHubReadOnlyAccess
+        - arn:aws:iam::aws:policy/SecretsManagerReadWrite
+        - arn:aws:iam::aws:policy/AmazonInspector2FullAccess
+        - arn:aws:iam::aws:policy/AmazonEventBridgeFullAccess
+      Policies:
+        - PolicyName: SVMKUSAuditAdhocInspectorReporting
+          PolicyDocument: 
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: 
+                  - 's3:PutObject'
+                Resource: 
+                  - 'arn:aws:s3:::svmk-secops-inspector2-exports/*'
+                  - 'arn:aws:s3:::svmk-secops-inspector2-exports-ca-central-1/*'
+                  - 'arn:aws:s3:::svmk-secops-inspector2-exports-eu-west-1/*'
+                  - 'arn:aws:s3:::svmk-secops-eu-inspector2-exports-eu-west-1/*'
+                  - 'arn:aws:s3:::svmk-secops-crwd-spotlight-vuln-data-us-west-2/*'
+              - Effect: Allow
+                Action:
+                  - 'kms:Encrypt'
+                  - 'kms:Decrypt'
+                  - 'kms:GenerateDataKey'
+                Resource:
+                  - 'arn:aws:kms:us-west-2:597570362051:key/5b4411c5-56cd-45ca-8950-6e3f6ab035b8'
+                  - 'arn:aws:kms:ca-central-1:597570362051:key/mrk-5d3ba6f00e8c4b27bc26c13b6f5ce2bc'
+                  - 'arn:aws:kms:eu-west-1:597570362051:key/mrk-5d3ba6f00e8c4b27bc26c13b6f5ce2bc'
+                  - 'arn:aws:kms:eu-west-1:770287052800:key/8f252a67-a8e5-4e12-8e8f-cb1347aa8a85'
+              - Effect: Allow
+                Action: 'sts:AssumeRole'
+                Resource: 'arn:aws:iam::770287052800:role/SVMKAdhocInspectorReporting'
+              - Effect: Allow
+                Action: 
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                Resource:
+                  - 'arn:aws:dynamodb:us-west-2:597570362051:table/svmk-secops-cve-receiver-vuln-reporting'
+              - Effect: Allow
+                Action: 
+                  - sns:Publish
+                Resource:
+                  - '*'

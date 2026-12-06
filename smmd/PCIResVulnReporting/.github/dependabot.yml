@@ -1,0 +1,18 @@
+version: 2
+
+updates:
+  - package-ecosystem: terraform
+    open-pull-requests-limit: 5
+    rebase-strategy: auto
+    directories:
+      - /
+      - tf
+    schedule:
+      interval: daily
+  - package-ecosystem: gomod
+    open-pull-requests-limit: 5
+    rebase-strategy: auto
+    directories:
+      - /
+    schedule:
+      interval: daily

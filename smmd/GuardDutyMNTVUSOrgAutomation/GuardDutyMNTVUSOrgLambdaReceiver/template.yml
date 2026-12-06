@@ -1,0 +1,134 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+
+Parameters:
+  ProjectName:
+    Type: String
+    Description: Project Name
+  CodeDeployRole:
+    Type: String
+    Description: IAM role to allow AWS CodeDeploy to manage deployment of AWS Lambda functions
+
+Globals:
+  Function:
+    AutoPublishAlias: live
+    DeploymentPreference:
+      Enabled: true
+      Type: AllAtOnce
+      Role: !Ref CodeDeployRole
+
+Resources:
+  GuardDutyFindingsLambdaReceiver:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: go1.x
+    Properties:
+      FunctionName: GuardDutyFindingsLambdaReceiver
+      Description: GuardDutyFindingsLambdaReceiver receives and aggregates GD findings from all regions and passes them to a State Machine
+      Handler: bootstrap
+      Runtime: provided.al2023
+      Architectures:
+        - arm64
+      MemorySize: 512
+      Timeout: 60
+      Role: !GetAtt GuardDutyFindingsLambdaReceiverExecutionRole.Arn
+      Events:
+        SNSEventUSEast1:
+          Type: SNS
+          Properties:
+            Topic: arn:aws:sns:us-east-1:597570362051:mntv-secops-guardduty-eventbridge-sns
+            Region: us-east-1
+        SNSEventUSEast2:
+          Type: SNS
+          Properties:
+            Topic: arn:aws:sns:us-east-2:597570362051:mntv-secops-guardduty-eventbridge-sns
+            Region: us-east-2
+        SNSEventUSWest1:
+          Type: SNS
+          Properties:
+            Topic: arn:aws:sns:us-west-1:597570362051:mntv-secops-guardduty-eventbridge-sns
+            Region: us-west-1
+        SNSEventUSWest2:
+          Type: SNS
+          Properties:
+            Topic: arn:aws:sns:us-west-2:597570362051:mntv-secops-guardduty-eventbridge-sns
+            Region: us-west-2
+        SNSEventAPnortheast1:
+          Type: SNS
+          Properties:
+            Topic: arn:aws:sns:ap-northeast-1:597570362051:mntv-secops-guardduty-eventbridge-sns
+            Region: ap-northeast-1
+        SNSEventAPnortheast2:
+          Type: SNS
+          Properties:
+            Topic: arn:aws:sns:ap-northeast-2:597570362051:mntv-secops-guardduty-eventbridge-sns
+            Region: ap-northeast-2
+        SNSEventAPnortheast3:
+          Type: SNS
+          Properties:
+            Topic: arn:aws:sns:ap-northeast-3:597570362051:mntv-secops-guardduty-eventbridge-sns
+            Region: ap-northeast-3
+        SNSEventAPsouth1:
+          Type: SNS
+          Properties:
+            Topic: arn:aws:sns:ap-south-1:597570362051:mntv-secops-guardduty-eventbridge-sns
+            Region: ap-south-1
+        SNSEventAPsoutheast1:
+          Type: SNS
+          Properties:
+            Topic: arn:aws:sns:ap-southeast-1:597570362051:mntv-secops-guardduty-eventbridge-sns
+            Region: ap-southeast-1
+        SNSEventAPsoutheast2:
+          Type: SNS
+          Properties:
+            Topic: arn:aws:sns:ap-southeast-2:597570362051:mntv-secops-guardduty-eventbridge-sns
+            Region: ap-southeast-2
+        SNSEventCACentral1:
+          Type: SNS
+          Properties:
+            Topic: arn:aws:sns:ca-central-1:597570362051:mntv-secops-guardduty-eventbridge-sns
+            Region: ca-central-1
+        SNSEventEUCentral1:
+          Type: SNS
+          Properties:
+            Topic: arn:aws:sns:eu-central-1:597570362051:mntv-secops-guardduty-eventbridge-sns
+            Region: eu-central-1
+        SNSEventEUNorth1:
+          Type: SNS
+          Properties:
+            Topic: arn:aws:sns:eu-north-1:597570362051:mntv-secops-guardduty-eventbridge-sns
+            Region: eu-north-1
+        SNSEventEUWest1:
+          Type: SNS
+          Properties:
+            Topic: arn:aws:sns:eu-west-1:597570362051:mntv-secops-guardduty-eventbridge-sns
+            Region: eu-west-1
+        SNSEventEUWest2:
+          Type: SNS
+          Properties:
+            Topic: arn:aws:sns:eu-west-2:597570362051:mntv-secops-guardduty-eventbridge-sns
+            Region: eu-west-2
+        SNSEventEUWest3:
+          Type: SNS
+          Properties:
+            Topic: arn:aws:sns:eu-west-3:597570362051:mntv-secops-guardduty-eventbridge-sns
+            Region: eu-west-3
+        SNSEventSAEast1:
+          Type: SNS
+          Properties:
+            Topic: arn:aws:sns:sa-east-1:597570362051:mntv-secops-guardduty-eventbridge-sns
+            Region: sa-east-1
+  GuardDutyFindingsLambdaReceiverExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: GuardDutyFindingsLambdaReceiverExecutionRole
+      AssumeRolePolicyDocument:
+        Statement:
+        - Effect: Allow
+          Principal:
+            Service: [lambda.amazonaws.com]
+          Action: sts:AssumeRole
+      Path: /
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+        - arn:aws:iam::aws:policy/AWSStepFunctionsFullAccess

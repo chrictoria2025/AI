@@ -1,0 +1,6 @@
+llama-index
+llama-index-llms-bedrock-converse
+llama-index-embeddings-bedrock
+llama-index-workflows==2.8.3
+aiobotocore
+botocore

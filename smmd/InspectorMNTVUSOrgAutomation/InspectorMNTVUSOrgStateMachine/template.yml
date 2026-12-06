@@ -1,0 +1,68 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+
+Parameters:
+  ProjectName:
+    Type: String
+    Description: Project Name
+  CodeDeployRole:
+    Type: String
+    Description: IAM role to allow AWS CodeDeploy to manage deployment of state machine
+
+Globals:
+  Function:
+    AutoPublishAlias: live
+    DeploymentPreference:
+      Enabled: true
+      Type: AllAtOnce
+      Role: !Ref CodeDeployRole
+
+Resources:
+  InspectorFindingsManagerStateMachineRole:
+        Type: AWS::IAM::Role
+        Properties:
+          RoleName: InspectorFindingsManagerStateMachineRole
+          Description: Inspector Findings Manager StateMachine IAM Role
+          AssumeRolePolicyDocument:
+            Statement:
+            - Effect: Allow
+              Principal:
+                Service: [states.amazonaws.com]
+              Action: sts:AssumeRole
+          Path: /
+          ManagedPolicyArns:
+            - arn:aws:iam::aws:policy/service-role/AWSLambdaRole
+            - arn:aws:iam::aws:policy/CloudWatchLogsFullAccess
+  InspectorFindingsManagerStateMachine:
+      Type: AWS::Serverless::StateMachine
+      Properties:
+        Role: !GetAtt InspectorFindingsManagerStateMachineRole.Arn
+        Logging:
+            Destinations:
+              - CloudWatchLogsLogGroup:
+                  LogGroupArn: !GetAtt InspectorFindingsManagerStateMachineLogGroup.Arn
+            IncludeExecutionData: True
+            Level: ALL
+        Definition:
+          Comment: Inspector Findings Manager State Machine
+          StartAt: InspectorFindingReceived
+          States:
+            InspectorFindingReceived:
+              Type: Choice
+              Choices:
+               - Variable: '$.detail.findings[0].Title'
+                 StringMatches: 'CWE-798'
+                 Next: Ticketing
+              Default: Ignore
+            Ticketing:
+              Type: Task
+              Resource: arn:aws:lambda:us-west-2:597570362051:function:InspectorMNTVUSOrgTicketing:live
+              End: true
+            Ignore:
+              Type: Pass
+              End: true
+  InspectorFindingsManagerStateMachineLogGroup:
+      Type: AWS::Logs::LogGroup
+      Properties:
+        LogGroupName: InspectorFindingsManagerStateMachineLogGroup
+        RetentionInDays: 365

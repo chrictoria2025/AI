@@ -1,0 +1,32 @@
+# ┌───────────── minute (0 - 59)
+# │ ┌───────────── hour (0 - 23)
+# │ │ ┌───────────── day of the month (1 - 31)
+# │ │ │ ┌───────────── month (1 - 12)
+# │ │ │ │ ┌───────────── day of the week (0 - 6) (Sunday to Saturday;
+# │ │ │ │ │                                   7 is also Sunday on some systems)
+# │ │ │ │ │                                   OR sun, mon, tue, wed, thu, fri, sat
+# │ │ │ │ │
+# * * * * *
+
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: eksvulnmailerjob
+  namespace: secops-gp-dev
+  labels:
+    tag: 	secops-gp-any-dev
+spec:
+  schedule: "0 16 1 * *"
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            tag: secops-gp-any-dev
+        spec:
+          serviceAccountName: secops-eks-vulnmailer-job-sa
+          containers:
+          - name: eksvulnmailerjob
+            image: 226349544664.dkr.ecr.us-west-2.amazonaws.com/eksvulnmailerjob:01212025-1900
+            imagePullPolicy: Always
+          restartPolicy: OnFailure
